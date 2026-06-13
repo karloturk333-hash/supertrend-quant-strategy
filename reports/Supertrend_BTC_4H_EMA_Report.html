@@ -1,0 +1,73 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Supertrend BTC 4H (EMA-filtered) Report</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+:root{--bg:#0e1117;--card:#1a1f29;--txt:#e6e9ef;--mut:#8b95a7;--grn:#26a69a;--red:#ef5350;--accent:#5b8def;--border:#2a3140}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:var(--bg);color:var(--txt);line-height:1.5;padding:32px 24px;max-width:1200px;margin:0 auto}
+h1{font-size:26px;margin-bottom:4px}.sub{color:var(--mut);font-size:14px;margin-bottom:20px}
+.banner{border-radius:10px;padding:14px 18px;margin-bottom:14px;font-size:14px}
+.good{background:#16261f;border:1px solid #2d5a45;color:#8df0c0}
+.bad{background:#2a1f1f;border:1px solid #5a2d2d;color:#ffb4a8}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin:20px 0}
+.kpi{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px}
+.kpi .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--mut);margin-bottom:6px}
+.kpi .val{font-size:24px;font-weight:700}.pos{color:var(--grn)}.neg{color:var(--red)}
+.chartcard{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:20px;margin-bottom:20px}
+.chartcard h3{font-size:15px;margin-bottom:14px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:20px}@media(max-width:760px){.row{grid-template-columns:1fr}}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{padding:8px 10px;text-align:right;border-bottom:1px solid var(--border)}
+th:first-child,td:first-child{text-align:left;color:var(--mut)}
+canvas{max-height:300px}.footnote{color:var(--mut);font-size:12px;margin-top:24px;line-height:1.6}
+</style></head><body>
+<h1>Supertrend 4H + EMA-200 Filter &mdash; BTC/USD</h1>
+<div class="sub">BITSTAMP BTCUSD &middot; 365 days &middot; ATR 10 / mult 3.0 &middot; EMA-200 trend filter ON &middot; 100% equity &middot; $10,000 start</div>
+<div class="banner good" id="g"></div>
+<div class="banner bad" id="b"></div>
+<div class="grid" id="kpis"></div>
+<div class="chartcard"><h3>Equity Curve (incl. open trade mark-to-market)</h3><canvas id="equity"></canvas></div>
+<div class="row">
+ <div class="chartcard"><h3>Drawdown (%)</h3><canvas id="dd"></canvas></div>
+ <div class="chartcard"><h3>Monthly Net P&amp;L (USD)</h3><canvas id="monthly"></canvas></div>
+</div>
+<div class="row">
+ <div class="chartcard"><h3>Long vs Short</h3><table id="bd"></table></div>
+ <div class="chartcard"><h3>Trade Stats (closed trades)</h3><table id="stats"></table></div>
+</div>
+<div class="footnote" id="foot"></div>
+<script>
+const r={"trades_closed": 25, "margin_calls": 16, "net_closed": 1129.66, "net_incl_open": 2875.69, "return_pct": 28.76, "final_equity": 12875.69, "winrate": 12.0, "wins": 3, "losses": 22, "profit_factor": 1.53, "avg_win": 1091.75, "avg_loss": -97.53, "expectancy": 45.19, "largest_win": 1394.85, "largest_loss": -771.51, "max_dd_usd": -1368.54, "max_dd_pct": -13.69, "max_win_streak": 1, "max_loss_streak": 15, "breakdown": {"long": {"trades": 9, "net": -1226.98, "winrate": 11.1}, "short": {"trades": 16, "net": 2356.64, "winrate": 12.5}}, "equity": [10000.0, 9377.28, 9377.27, 9373.21, 9165.07, 9165.05, 8926.99, 8926.98, 8920.14, 8816.83, 8816.82, 8649.04, 8648.14, 8648.12, 8644.28, 8631.46, 10026.31, 10026.3, 9254.79, 9254.78, 9249.61, 10556.87, 10556.85, 11130.0, 11129.68, 11129.66, 12875.69], "dd_pct_series": [0.0, -6.23, -6.23, -6.27, -8.35, -8.35, -10.73, -10.73, -10.8, -11.83, -11.83, -13.51, -13.52, -13.52, -13.56, -13.69, 0.0, -0.0, -7.69, -7.7, -7.75, 0.0, -0.0, 0.0, -0.0, -0.0, 0.0], "monthly": {"2025-08": -1079.86, "2025-09": -103.32, "2025-10": -185.36, "2026-01": 618.15, "2026-04": 1307.24, "2026-05": 572.81}};
+const fmt=n=>(n<0?"-$":"$")+Math.abs(n).toLocaleString(undefined,{maximumFractionDigits:0});
+const cls=n=>n>=0?"pos":"neg";
+const kpi=(l,v,c)=>`<div class="kpi"><div class="lbl">${l}</div><div class="val ${c||''}">${v}</div></div>`;
+document.getElementById('g').innerHTML="&#9989; The EMA-200 filter flipped this from breakeven to <b>+"+r.return_pct+"%</b>. Profit factor "+r.profit_factor+" &mdash; shorts in BTC's downtrend phases drove nearly all the profit. The edge is real but thin: only "+r.wins+" of "+r.trades_closed+" trades won; a few big winners carry everything.";
+document.getElementById('b').innerHTML="&#9888; <b>"+r.margin_calls+" of "+r.trades_closed+" trades hit a margin call.</b> At 100% equity the strategy is over-leveraged and got liquidated repeatedly &mdash; the headline return is fragile and NOT safe to trade as-is. Position sizing must come down before this means anything.";
+document.getElementById('kpis').innerHTML=
+ kpi('Total Return',r.return_pct+'%',cls(r.return_pct))+
+ kpi('Net P&amp;L',fmt(r.net_incl_open),cls(r.net_incl_open))+
+ kpi('Closed Trades',r.trades_closed)+
+ kpi('Win Rate',r.winrate+'%')+
+ kpi('Profit Factor',r.profit_factor,cls(r.profit_factor-1))+
+ kpi('Expectancy',fmt(r.expectancy)+'/trade',cls(r.expectancy))+
+ kpi('Max Drawdown',r.max_dd_pct+'%','neg')+
+ kpi('Margin Calls',r.margin_calls+' / '+r.trades_closed,'neg');
+const b=r.breakdown;
+document.getElementById('bd').innerHTML=`<tr><th></th><th>Trades</th><th>Net</th><th>Win %</th></tr>
+<tr><td>Long</td><td>${b.long.trades}</td><td class="${cls(b.long.net)}">${fmt(b.long.net)}</td><td>${b.long.winrate}%</td></tr>
+<tr><td>Short</td><td>${b.short.trades}</td><td class="${cls(b.short.net)}">${fmt(b.short.net)}</td><td>${b.short.winrate}%</td></tr>`;
+document.getElementById('stats').innerHTML=`
+<tr><td>Avg Win</td><td class="pos">${fmt(r.avg_win)}</td></tr>
+<tr><td>Avg Loss</td><td class="neg">${fmt(r.avg_loss)}</td></tr>
+<tr><td>Largest Win</td><td class="pos">${fmt(r.largest_win)}</td></tr>
+<tr><td>Largest Loss</td><td class="neg">${fmt(r.largest_loss)}</td></tr>
+<tr><td>Max Loss Streak</td><td class="neg">${r.max_loss_streak}</td></tr>
+<tr><td>Win/Loss Count</td><td>${r.wins} / ${r.losses}</td></tr>`;
+const gx={grid:{color:'#2a3140'},ticks:{color:'#8b95a7',maxTicksLimit:8}},gy={grid:{color:'#2a3140'},ticks:{color:'#8b95a7'}},nl={plugins:{legend:{display:false}}};
+new Chart(equity,{type:'line',data:{labels:r.equity.map((_,i)=>i),datasets:[{data:r.equity,borderColor:'#26a69a',backgroundColor:'rgba(38,166,154,.12)',fill:true,pointRadius:0,borderWidth:2,tension:.1}]},options:{...nl,scales:{x:{...gx,title:{display:true,text:'Trade #',color:'#8b95a7'}},y:gy}}});
+new Chart(dd,{type:'line',data:{labels:r.dd_pct_series.map((_,i)=>i),datasets:[{data:r.dd_pct_series,borderColor:'#ef5350',backgroundColor:'rgba(239,83,80,.15)',fill:true,pointRadius:0,borderWidth:1.5}]},options:{...nl,scales:{x:gx,y:gy}}});
+const mk=Object.keys(r.monthly),mv=Object.values(r.monthly);
+new Chart(monthly,{type:'bar',data:{labels:mk,datasets:[{data:mv,backgroundColor:mv.map(v=>v>=0?'#26a69a':'#ef5350')}]},options:{...nl,scales:{x:gx,y:gy}}});
+document.getElementById('foot').innerHTML="Metrics reconciled to TradingView Strategy Tester (closed-trade basis): "+r.trades_closed+" closed trades, PF "+r.profit_factor+", "+r.winrate+"% win rate. Total return includes the final open position marked to market, matching the +"+r.return_pct+"% on the tester panel. Backtest performance does not predict future results; parameters are unoptimized and position sizing is not risk-managed.";
+</script></body></html>

@@ -1,0 +1,195 @@
+//@version=6
+// =============================================================================
+// SIMPLE SUPERTREND STRATEGY  —  starter system for fine-tuning
+// Works on crypto, stocks, and futures. One core signal, minimal filters.
+// Paste into TradingView > Pine Editor > Add to chart, then open the
+// "Strategy Tester" tab to backtest. Tune the inputs in the settings gear.
+// =============================================================================
+//
+// HOW IT WORKS (the entire logic in one breath):
+//   - Supertrend is an ATR-based trailing line. Price above it = uptrend,
+//     price below = downtrend.
+//   - We go LONG when trend flips up, go SHORT when trend flips down.
+//   - That's the whole core. Everything below is optional, off by default,
+//     so you can turn ONE filter on at a time and see what it does.
+//
+// WHY SUPERTREND AS THE STARTER:
+//   - Two inputs only (ATR length + multiplier) — easy to fine-tune.
+//   - Self-adjusting to volatility, so the same script behaves sanely
+//     across BTC, SPY, and ES without rewriting it.
+//   - Trend-following: few rules, rides big moves. Expect a ~40-50% win
+//     rate with winners bigger than losers (that's normal and fine).
+//
+// REPAINT SAFETY:
+//   - calc_on_every_tick stays FALSE (default) and signals act on bar close,
+//     so historical and live behavior match. Don't flip it to true unless
+//     you understand the repaint trade-off.
+// =============================================================================
+
+strategy(
+     title              = "Simple Supertrend Strategy",
+     overlay            = true,
+     initial_capital    = 10000,
+     default_qty_type   = strategy.fixed,  // we size each trade ourselves (risk-based), see below
+     default_qty_value  = 1,
+     commission_type    = strategy.commission.percent,
+     commission_value   = 0.04,           // ~taker fee; set to your broker/exchange reality
+     slippage           = 2,
+     pyramiding         = 0,              // one position at a time
+     process_orders_on_close = true       // fill on bar close = matches backtest assumptions
+     )
+
+// -----------------------------------------------------------------------------
+// CORE INPUTS  — these are the two knobs you'll spend most time tuning
+// -----------------------------------------------------------------------------
+atrLength   = input.int(10,  "ATR Length",      minval = 1, group = "Supertrend Core")
+atrMult     = input.float(3.0, "ATR Multiplier", minval = 0.5, step = 0.1, group = "Supertrend Core")
+
+// Direction control — some markets only make sense long (e.g. spot stocks)
+tradeLongs  = input.bool(true,  "Allow Long trades",  group = "Direction")
+tradeShorts = input.bool(true,  "Allow Short trades", group = "Direction")
+
+// -----------------------------------------------------------------------------
+// RISK & POSITION SIZING  — this is what stops the margin calls
+// -----------------------------------------------------------------------------
+// Fixed-fractional model: every trade risks the SAME % of current equity.
+// Position size is calculated from the stop distance, so a wide stop = smaller
+// size and a tight stop = bigger size — your dollar risk stays constant.
+//   qty = (equity * risk%) / (stop distance in price)
+riskPct    = input.float(1.0, "Risk per trade (% of equity)", minval = 0.1, maxval = 100, step = 0.1, group = "Risk & Sizing")
+
+// Protective stop distance, in ATRs. This defines the risk we size against AND
+// caps the loss on any single trade. (Not a trailing/take-profit system — that's
+// a separate test for later.)
+stopAtrMult = input.float(2.0, "Stop distance (ATR multiple)", minval = 0.5, step = 0.1, group = "Risk & Sizing")
+stopAtrLen  = input.int(14, "Stop ATR length", minval = 1, group = "Risk & Sizing")
+
+// Hard cap so a very tight stop can't create an oversized (leveraged) position.
+maxEquityPct = input.float(25.0, "Max position size (% of equity)", minval = 1, maxval = 100, step = 1, group = "Risk & Sizing")
+
+// -----------------------------------------------------------------------------
+// OPTIONAL FILTERS  — all OFF by default. Turn ON one at a time to test impact.
+// -----------------------------------------------------------------------------
+// 1) Trend filter: only take trades in the direction of a long EMA.
+useEmaFilter = input.bool(false, "Use EMA trend filter", group = "Optional Filters")
+emaLength    = input.int(200, "EMA length", minval = 1, group = "Optional Filters")
+
+// 2) Session/date filter: only backtest from a chosen start date forward.
+useDateFilter = input.bool(false, "Limit to date range", group = "Optional Filters")
+startDate     = input.time(timestamp("01 Jan 2023 00:00"), "Start date", group = "Optional Filters")
+
+// -----------------------------------------------------------------------------
+// REGIME GATE FOR SHORTS  — fixes the "dead shorts" problem
+// -----------------------------------------------------------------------------
+// In a long-term uptrend, most short signals are just pullbacks that get
+// stopped out for ~$0. This gate only ALLOWS shorts when the BIG-PICTURE
+// regime is genuinely bearish: price below the higher-timeframe (daily) 200-MA.
+// It does nothing to longs. Answer to "can it tell when it's bearish?" = yes.
+// NOTE: this is now the recommended baseline — it cleanly beat the un-gated
+// version (higher profit factor, bigger average win, same drawdown). Default ON.
+useRegimeGate = input.bool(true, "Gate shorts by HTF regime", group = "Regime Gate (shorts)")
+regimeTF      = input.timeframe("D", "Regime timeframe", group = "Regime Gate (shorts)")
+regimeMaLen   = input.int(200, "Regime MA length", minval = 1, group = "Regime Gate (shorts)")
+
+// -----------------------------------------------------------------------------
+// CHANDELIER EXIT  — optional trailing-stop upgrade for the exit
+// -----------------------------------------------------------------------------
+// Replaces the fixed protective stop with a trailing stop anchored to the
+// highest high (longs) / lowest low (shorts) since the trend began:
+//   long stop  = HighestHigh(N) - ATR(N) * mult
+// Gives winners room in volatile moves, then tightens to lock gains. Research
+// shows this typically beats a fixed stop for trend-following exits.
+// NOTE: when ON, it REPLACES the fixed stop (sizing still uses the fixed
+// stop distance so risk-per-trade stays well defined at entry).
+// TUNING NOTE: 22/3x trailed too tight on BTC 4H and cut winners short (avg win
+// halved, 2021 went from +$8.5k to -$0.3k). Loosened default to 22/5x so the
+// trail only fires on MAJOR reversals, letting trends run. Try 30/4x too.
+// CHOSEN CONFIG: 22/5x. Picked for SMOOTHNESS over max return — it made the 2022
+// bear year positive and roughly halved year-to-year volatility vs the fixed stop,
+// at the cost of some 2021 bull-year upside. Default ON. (Fixed-stop alternative:
+// just turn this OFF — it gives higher total return but rougher bear years.)
+useChandelier = input.bool(true, "Use Chandelier trailing exit", group = "Exit: Chandelier")
+chandLen      = input.int(22, "Chandelier lookback", minval = 1, group = "Exit: Chandelier")
+chandMult     = input.float(5.0, "Chandelier ATR multiple", minval = 0.5, step = 0.1, group = "Exit: Chandelier")
+
+// -----------------------------------------------------------------------------
+// CALCULATIONS
+// -----------------------------------------------------------------------------
+[superTrend, direction] = ta.supertrend(atrMult, atrLength)
+
+ema       = ta.ema(close, emaLength)
+emaOkLong  = not useEmaFilter or close > ema
+emaOkShort = not useEmaFilter or close < ema
+
+dateOk = not useDateFilter or time >= startDate
+
+// Higher-timeframe regime MA (no-repaint: lookahead_off + [1] history offset
+// so we only ever use a CLOSED daily bar's value on the 4H chart).
+regimeMa = request.security(syminfo.tickerid, regimeTF, ta.sma(close, regimeMaLen)[1],
+     lookahead = barmerge.lookahead_off)
+isBearRegime = close < regimeMa
+// Gate only affects shorts. If gate off -> always allowed.
+regimeOkShort = not useRegimeGate or isBearRegime
+
+// Trend flips: direction is -1 when bullish, +1 when bearish (Pine convention).
+flipUp   = direction < 0 and direction[1] >= 0   // turned bullish this bar
+flipDown = direction > 0 and direction[1] <= 0   // turned bearish this bar
+
+longSignal  = flipUp   and tradeLongs  and emaOkLong  and dateOk
+shortSignal = flipDown and tradeShorts and emaOkShort and dateOk and regimeOkShort
+
+// -----------------------------------------------------------------------------
+// POSITION SIZING  — compute qty and stop levels from risk inputs
+// -----------------------------------------------------------------------------
+stopAtr     = ta.atr(stopAtrLen)
+stopDist    = stopAtr * stopAtrMult            // price distance to the protective stop
+riskCapital = strategy.equity * (riskPct / 100)
+
+// Risk-based size, then clamp to the max-position cap so we never over-leverage.
+rawQty    = stopDist > 0 ? riskCapital / stopDist : 0
+maxQty    = (strategy.equity * (maxEquityPct / 100)) / close
+sizeQty   = math.min(rawQty, maxQty)
+
+// Chandelier trailing levels (recomputed every bar; trail the open position).
+chandAtr   = ta.atr(chandLen)
+longChand  = ta.highest(high, chandLen) - chandAtr * chandMult
+shortChand = ta.lowest(low,  chandLen) + chandAtr * chandMult
+
+// Remember the FIXED stop set at entry so it stays put for fixed-stop mode.
+var float fixedLongStop  = na
+var float fixedShortStop = na
+
+// -----------------------------------------------------------------------------
+// ORDERS  (v6: no `when=` param — wrap calls in if-blocks)
+// -----------------------------------------------------------------------------
+if longSignal and sizeQty > 0
+    fixedLongStop := close - stopDist           // lock the fixed stop at entry
+    strategy.entry("Long", strategy.long, qty = sizeQty)
+
+if shortSignal and sizeQty > 0
+    fixedShortStop := close + stopDist          // lock the fixed stop at entry
+    strategy.entry("Short", strategy.short, qty = sizeQty)
+
+// Exits. Chandelier ON -> trailing stop, recomputed each bar. OFF -> the fixed
+// stop locked at entry. Either way risk-per-trade is defined at entry by stopDist.
+if strategy.position_size > 0   // in a long
+    longExitStop = useChandelier ? longChand : fixedLongStop
+    strategy.exit("Long Stop", "Long", stop = longExitStop)
+if strategy.position_size < 0   // in a short
+    shortExitStop = useChandelier ? shortChand : fixedShortStop
+    strategy.exit("Short Stop", "Short", stop = shortExitStop)
+
+// If shorts are disabled, close longs when trend flips down (and vice versa),
+// so you're not stuck holding through an opposite trend.
+if flipDown and not tradeShorts
+    strategy.close("Long")
+if flipUp and not tradeLongs
+    strategy.close("Short")
+
+// -----------------------------------------------------------------------------
+// PLOTTING
+// -----------------------------------------------------------------------------
+upTrend   = direction < 0 ? superTrend : na
+downTrend = direction > 0 ? superTrend : na
+plot(upTrend,   "Up Trend",   color = color.green, style = plot.style_linebr, linewidth = 2)
+plot(downTrend, "Down Trend
